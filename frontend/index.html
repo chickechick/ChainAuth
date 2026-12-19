@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ChainAuth · 区块链身份验证系统</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="hero">
+      <div class="brand-row">
+        <span class="brand-badge" aria-hidden="true">CA</span>
+        <div>
+          <h1>ChainAuth</h1>
+          <p class="subtitle">基于 Solidity 智能合约与 IPFS CID 的链上身份注册与验证系统</p>
+        </div>
+      </div>
+
+      <section class="status-card" aria-label="区块链连接状态">
+        <div class="status-grid">
+          <div class="status-item">
+            <span class="status-label">网络状态</span>
+            <span id="networkStatus" class="status-value status-pending">正在连接...</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">当前账户</span>
+            <span id="accountAddress" class="status-value mono">未连接</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">合约地址</span>
+            <span id="contractAddress" class="status-value mono">未加载</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">已注册用户</span>
+            <span id="totalUsers" class="status-value">—</span>
+          </div>
+        </div>
+        <div class="status-actions">
+          <button type="button" id="connectBtn" class="btn-secondary">连接钱包</button>
+          <button type="button" id="refreshBtn" class="btn-ghost">刷新状态</button>
+        </div>
+      </section>
+
+      <div id="configBanner" class="banner banner-warning" role="status" hidden></div>
+    </header>
+
+    <main class="card">
+      <div class="tabs">
+        <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="身份管理功能">
+          <button type="button" role="tab" id="tab-login" aria-selected="true" focusgroupstart>登录验证</button>
+          <button type="button" role="tab" id="tab-register" aria-selected="false">用户注册</button>
+          <button type="button" role="tab" id="tab-query" aria-selected="false">身份查询</button>
+          <button type="button" role="tab" id="tab-update" aria-selected="false">更新 CID</button>
+        </div>
+
+        <div class="tab-panels">
+          <!-- 登录验证 -->
+          <div role="tabpanel" id="panel-login" aria-labelledby="tab-login">
+            <div class="panel-body">
+              <h2>身份登录验证</h2>
+              <p class="panel-desc">通过调用链上只读方法验证身份证号与姓名是否匹配。</p>
+
+              <form id="loginForm" novalidate>
+                <div class="field">
+                  <label for="loginId">身份证号 / 用户标识</label>
+                  <span id="loginId-hint" class="hint">1–100 个字符，区分大小写</span>
+                  <input
+                    type="text"
+                    id="loginId"
+                    name="idNumber"
+                    required
+                    maxlength="100"
+                    autocomplete="username"
+                    aria-describedby="loginId-hint"
+                    data-error="loginId-error"
+                    placeholder="例如：110101199001011234"
+                  >
+                  <div id="loginId-error" class="error-msg">
+                    <span role="img" aria-label="错误">✕</span> 请输入 1–100 个字符的身份证号或用户标识。
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="loginName">姓名</label>
+                  <span id="loginName-hint" class="hint">需与注册时填写的姓名完全一致</span>
+                  <input
+                    type="text"
+                    id="loginName"
+                    name="name"
+                    required
+                    maxlength="100"
+                    autocomplete="name"
+                    aria-describedby="loginName-hint"
+                    data-error="loginName-error"
+                    placeholder="例如：张三"
+                  >
+                  <div id="loginName-error" class="error-msg">
+                    <span role="img" aria-label="错误">✕</span> 请输入 1–100 个字符的姓名。
+                  </div>
+                </div>
+
+                <button type="submit" class="btn-primary">验证身份</button>
+              </form>
+
+              <div id="loginFeedback" class="feedback" role="status" aria-live="polite" hidden></div>
+            </div>
+          </div>
+
+          <!-- 用户注册 -->
+          <div role="tabpanel" id="panel-register" aria-labelledby="tab-register" hidden="until-found">
+            <div class="panel-body">
+              <h2>链上用户注册</h2>
+              <p class="panel-desc">将用户标识、姓名及 3 个关联的 IPFS CID 写入智能合约（需发送链上交易）。</p>
+
+              <form id="registerForm" novalidate>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="regId">身份证号 / 用户标识</label>
+                    <span id="regId-hint" class="hint">注册后不可重复，1–100 个字符</span>
+                    <input
+                      type="text"
+                      id="regId"
+                      name="idNumber"
+                      required
+                      maxlength="100"
+                      autocomplete="off"
+                      aria-describedby="regId-hint"
+                      data-error="regId-error"
+                      placeholder="例如：110101199001011234"
+                    >
+                    <div id="regId-error" class="error-msg">
+                      <span role="img" aria-label="错误">✕</span> 请输入有效的身份证号或用户标识。
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label for="regName">姓名</label>
+                    <span id="regName-hint" class="hint">1–100 个字符</span>
+                    <input
+                      type="text"
+                      id="regName"
+                      name="name"
+                      required
+                      maxlength="100"
+                      autocomplete="name"
+                      aria-describedby="regName-hint"
+                      data-error="regName-error"
+                      placeholder="例如：张三"
+                    >
+                    <div id="regName-error" class="error-msg">
+                      <span role="img" aria-label="错误">✕</span> 请输入有效的姓名。
+                    </div>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="cid1">IPFS CID 1</label>
+                  <span id="cid1-hint" class="hint">1–128 个字符，例如 Qm... 或 bafy...</span>
+                  <input
+                    type="text"
+                    id="cid1"
+                    name="cid1"
+                    required
+                    maxlength="128"
+                    aria-describedby="cid1-hint"
+                    data-error="cid1-error"
+                    placeholder="QmYwAPJzv5CZsnAzt8auVZRn2y9xR2G8X9J6d6sA111111"
+                  >
+                  <div id="cid1-error" class="error-msg">
+                    <span role="img" aria-label="错误">✕</span> 请输入 1–128 个字符的 CID 1。
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="cid2">IPFS CID 2</label>
+                  <span id="cid2-hint" class="hint">1–128 个字符</span>
+                  <input
+                    type="text"
+                    id="cid2"
+                    name="cid2"
+                    required
+                    maxlength="128"
+                    aria-describedby="cid2-hint"
+                    data-error="cid2-error"
+                    placeholder="QmYwAPJzv5CZsnAzt8auVZRn2y9xR2G8X9J6d6sA222222"
+                  >
+                  <div id="cid2-error" class="error-msg">
+                    <span role="img" aria-label="错误">✕</span> 请输入 1–128 个字符的 CID 2。
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="cid3">IPFS CID 3</label>
+                  <span id="cid3-hint" class="hint">1–128 个字符</span>
+                  <input
+                    type="text"
+                    id="cid3"
+                    name="cid3"
+                    required
+                    maxlength="128"
+                    aria-describedby="cid3-hint"
+                    data-error="cid3-error"
+                    placeholder="QmYwAPJzv5CZsnAzt8auVZRn2y9xR2G8X9J6d6sA333333"
+                  >
+                  <div id="cid3-error" class="error-msg">
+                    <span role="img" aria-label="错误">✕</span> 请输入 1–128 个字符的 CID 3。
+                  </div>
+                </div>
+
+                <button type="submit" class="btn-primary">提交链上注册</button>
+              </form>
+
+              <div id="registerFeedback" class="feedback" role="status" aria-live="polite" hidden></div>
+            </div>
+          </div>
+
+          <!-- 身份查询 -->
+          <div role="tabpanel" id="panel-query" aria-labelledby="tab-query" hidden="until-found">
+            <div class="panel-body">
+              <h2>链上身份查询</h2>
+              <p class="panel-desc">查询某个用户标识是否已注册，并读取链上保存的姓名、注册账户、时间及 CID 列表。</p>
+
+              <form id="queryForm" novalidate>
+                <div class="field">
+                  <label for="queryId">身份证号 / 用户标识</label>
+                  <span id="queryId-hint" class="hint">输入已注册的标识以查询链上档案</span>
+                  <input
+                    type="text"
+                    id="queryId"
+                    name="idNumber"
+                    required
+                    maxlength="100"
+                    aria-describedby="queryId-hint"
+                    data-error="queryId-error"
+                    placeholder="例如：110101199001011234"
+                  >
+                  <div id="queryId-error" class="error-msg">
+                    <span role="img" aria-label="错误">✕</span> 请输入要查询的身份证号或用户标识。
+                  </div>
+                </div>
+
+                <button type="submit" class="btn-primary">查询档案</button>
+              </form>
+
+              <div id="queryFeedback" class="feedback" role="status" aria-live="polite" hidden></div>
+              <dl id="userProfile" class="profile-card" hidden></dl>
+            </div>
+          </div>
+
+          <!-- 更新 CID -->
+          <div role="tabpanel" id="panel-update" aria-labelledby="tab-update" hidden="until-found">
+            <div class="panel-body">
+              <h2>更新关联 IPFS CID</h2>
+              <p class="panel-desc">仅原始注册钱包地址可修改该用户的 3 个 IPFS CID。</p>
+
+              <form id="updateForm" novalidate>
+                <div class="field">
+                  <label for="updateId">身份证号 / 用户标识</label>
+                  <span id="updateId-hint" class="hint">必须为当前钱包地址注册的用户</span>
+                  <input
+                    type="text"
+                    id="updateId"
+                    name="idNumber"
+                    required
+                    maxlength="100"
+                    aria-describedby="updateId-hint"
+                    data-error="updateId-error"
+                    placeholder="例如：110101199001011234"
+                  >
+                  <div id="updateId-error" class="error-msg">
+                    <span role="img" aria-label="错误">✕</span> 请输入要更新的用户标识。
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="updateCid1">新 IPFS CID 1</label>
+                  <span id="updateCid1-hint" class="hint">1–128 个字符</span>
+                  <input
+                    type="text"
+                    id="updateCid1"
+                    name="cid1"
+                    required
+                    maxlength="128"
+                    aria-describedby="updateCid1-hint"
+                    data-error="updateCid1-error"
+                    placeholder="bafy..."
+                  >
+                  <div id="updateCid1-error" class="error-msg">
+                    <span role="img" aria-label="错误">✕</span> 请输入有效的新 CID 1。
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="updateCid2">新 IPFS CID 2</label>
+                  <span id="updateCid2-hint" class="hint">1–128 个字符</span>
+                  <input
+                    type="text"
+                    id="updateCid2"
+                    name="cid2"
+                    required
+                    maxlength="128"
+                    aria-describedby="updateCid2-hint"
+                    data-error="updateCid2-error"
+                    placeholder="bafy..."
+                  >
+                  <div id="updateCid2-error" class="error-msg">
+                    <span role="img" aria-label="错误">✕</span> 请输入有效的新 CID 2。
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="updateCid3">新 IPFS CID 3</label>
+                  <span id="updateCid3-hint" class="hint">1–128 个字符</span>
+                  <input
+                    type="text"
+                    id="updateCid3"
+                    name="cid3"
+                    required
+                    maxlength="128"
+                    aria-describedby="updateCid3-hint"
+                    data-error="updateCid3-error"
+                    placeholder="bafy..."
+                  >
+                  <div id="updateCid3-error" class="error-msg">
+                    <span role="img" aria-label="错误">✕</span> 请输入有效的新 CID 3。
+                  </div>
+                </div>
+
+                <button type="submit" class="btn-primary">提交 CID 更新</button>
+              </form>
+
+              <div id="updateFeedback" class="feedback" role="status" aria-live="polite" hidden></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <p>安全提示：本项目用于本地区块链与测试网学习演示，请勿在公链主网明文存储真实个人敏感信息。</p>
+    </footer>
+  </div>
+</body>
+</html>
